@@ -1,6 +1,6 @@
 # ClassFlow — Cluster RabbitMQ
 
-Cluster RabbitMQ de **2 nodos** de ClassFlow: la base de mensajería de la EP2, levantada con Docker Compose. Lleva los comandos punto a punto entre microservicios (mensaje creado → notificación), con DLQ.
+Cluster RabbitMQ de **2 nodos** de ClassFlow, levantado con Docker Compose. Lleva los eventos punto a punto entre microservicios (mensaje creado, anuncio publicado y mensaje leído → notificación) por **3 colas, cada una con su DLQ**, usando un exchange **topic** y uno **direct**.
 
 Los productores y consumidores están en el repositorio del backend ([ClassFlowBack](https://github.com/Ereneus/ClassFlowBack)). El streaming de eventos va por la plataforma Kafka ([ClassFlowKafka](https://github.com/Ereneus/ClassFlowKafka)), que complementa a RabbitMQ sin modificarlo.
 
@@ -17,12 +17,13 @@ Los productores y consumidores están en el repositorio del backend ([ClassFlowB
 
 **Topología** (la declaran `ms-message` y `ms-notification` al arrancar):
 
-| Recurso | Tipo | Uso |
-|---|---|---|
-| `classflow.events` | exchange `topic` | Eventos de mensajería |
-| `classflow.messages.created` | cola (routing key `message.created`) | Mensajes nuevos que `ms-notification` convierte en alertas |
-| `classflow.dlx` | exchange `topic` | Dead letter exchange |
-| `classflow.messages.dlq` | cola | Mensajes rechazados, para revisarlos en el panel |
+| Exchange (tipo) | Routing / binding key | Cola | DLQ | Uso |
+|---|---|---|---|---|
+| `classflow.events` (`topic`) | `message.created` | `classflow.messages.created` | `classflow.messages.dlq` | Mensaje nuevo: alerta al destinatario |
+| `classflow.events` (`topic`) | publica `announcement.published`, enlaza `announcement.*` | `classflow.announcements.published` | `classflow.announcements.dlq` | Anuncio publicado: notificación del curso o general |
+| `classflow.direct` (`direct`) | `message.read` | `classflow.messages.read` | `classflow.messages.read.dlq` | Mensaje leído: aviso al remitente |
+
+Las tres colas de trabajo tienen `x-dead-letter-exchange=classflow.dlx` (exchange `topic`) y como `x-dead-letter-routing-key` el nombre de su DLQ. `ms-notification` confirma cada mensaje a mano: un evento inválido, o uno que falla dos veces, se rechaza y RabbitMQ lo mueve a la DLQ de su cola.
 
 Son colas clásicas: cada una vive en el nodo donde se declaró y el otro nodo la expone a los clientes.
 
@@ -56,13 +57,19 @@ El cluster corre solo en la instancia `classflow-rabbitmq` (t3.small basta para 
 
 El tráfico Erlang entre nodos (`4369`, `25672`) no se publica: los 2 nodos se comunican por la red Docker local de la instancia. En el backend se configura `RABBITMQ_HOST=<IP privada de esta instancia>`.
 
-Separar RabbitMQ en su propia instancia no cambia colas, exchanges ni DLQ de la EP2: solo cambia dónde corre el cluster y por qué dirección llegan los clientes.
+Separar RabbitMQ en su propia instancia no cambia la topología: solo cambia dónde corre el cluster y por qué dirección llegan los clientes.
 
 ## Pruebas
 
 - **Cluster:** en el panel, *Overview → Nodes* muestra los 2 nodos en ejecución.
 - **Caída de un nodo:** `docker compose stop rabbitmq-2`. Los microservicios conectados a ese nodo (puerto 5673) se reconectan a `rabbitmq-1` (puerto 5672). Una cola que vivía en `rabbitmq-2` no está disponible hasta que el nodo vuelve con `docker compose start rabbitmq-2`.
-- **DLQ:** un evento inválido queda en `classflow.messages.dlq` (*Queues* en el panel).
+- **DLQ:** desde el panel, *Exchanges → exchange → Publish message* con `content_type=application/json` y un payload incompleto. El mensaje termina en la DLQ de su cola (*Queues and Streams*, columna *Ready*; el header `x-death` indica la cola de origen):
+
+  | Exchange | Routing key | Payload inválido | DLQ |
+  |---|---|---|---|
+  | `classflow.direct` | `message.read` | `{"messageId": 1, "subject": "prueba"}` | `classflow.messages.read.dlq` |
+  | `classflow.events` | `announcement.published` | `{"announcementId": 1}` | `classflow.announcements.dlq` |
+  | `classflow.events` | `message.created` | `{"messageId": 1, "subject": "x"}` | `classflow.messages.dlq` |
 
 ## Estructura
 

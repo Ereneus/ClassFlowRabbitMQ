@@ -6,8 +6,8 @@
 #
 # - Los nodos comparten la Erlang cookie (RABBITMQ_ERLANG_COOKIE) y forman el cluster con
 #   peer discovery classic_config (rabbitmq/rabbitmq.conf).
-# - Las colas, exchanges y DLQ son los mismos de la EP2 (sin cambios); los declaran
-#   ms-message y ms-notification al arrancar.
+# - La topologia (exchanges classflow.events topic y classflow.direct direct, 3 colas con
+#   su DLQ via classflow.dlx) la declaran ms-message y ms-notification al arrancar; ver README.
 # - AMQP publicado en el host para el backend, que corre en otra instancia de la VPC:
 #   rabbitmq-1 -> <IP_PRIVADA_RABBITMQ>:5672, rabbitmq-2 -> <IP_PRIVADA_RABBITMQ>:5673.
 #   El Security Group solo debe permitir 5672-5673 desde el Security Group del backend.
